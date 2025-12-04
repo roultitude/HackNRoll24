@@ -11,19 +11,7 @@ MonoBehaviour:
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: 3a9752b0c8e144801967e6897679604b, type: 3}
   m_Name: vHierarchy Data
-  m_EditorClassIdentifier: 
+  m_EditorClassIdentifier: VHierarchy::VHierarchy.VHierarchyData
   sceneDatasByGuid:
-    keys:
-    - 99c9720ab356a0642a771bea13969a05
-    values:
-    - goDatasByGlobalId:
-        keys:
-        - GlobalObjectId_V1-2-99c9720ab356a0642a771bea13969a05-1746202376-0
-        values:
-        - iColor: 0
-          icon: SphereCollider Icon
-      goDatasByInstanceId:
-        keys: 026e0000
-        values:
-        - iColor: 0
-          icon: SphereCollider Icon
+    keys: []
+    values: []
