@@ -1,5 +1,6 @@
 using System.Collections;
 using System.Collections.Generic;
+using DG.Tweening;
 using UnityEngine;
 using UnityEngine.UI;
 
@@ -8,9 +9,13 @@ public class Orb : MonoBehaviour
 {
     [SerializeField]
     Sprite[] orbSprites;
+    [SerializeField]
+    private Color[] orbOutlineColors;
 
     [SerializeField]
     Image image;
+
+    [SerializeField] private Image outline;
 
     [SerializeField]
     float lerpSpeed;
@@ -19,6 +24,13 @@ public class Orb : MonoBehaviour
     public OrbType orbType;
     private Vector3? targetLocalPos;
     public Tile currentTile;
+
+    // Primed state
+    private bool isPrimed = false;
+    private Tweener punchTween;
+
+    [SerializeField] private float punchScale = 0.15f;
+    [SerializeField] private float punchDuration = 0.2f;
 
     private void Awake()
     {
@@ -29,14 +41,18 @@ public class Orb : MonoBehaviour
     {
         orbType = type;
         image.sprite = orbSprites[(int) type];
+        outline.sprite = orbSprites[(int) type];
+        outline.color = orbOutlineColors[(int) type];
         rect.sizeDelta = new Vector2(orbRadius * 2, orbRadius * 2);
         rect.localPosition = spawnPos;
         this.currentTile = currentTile;
+        isPrimed = false;
+        if (outline) outline.enabled = false;
         if(currentTile != null )
         {
             targetLocalPos = currentTile.rect.localPosition;
         }
-       
+
     }
 
     private void Update()
@@ -50,9 +66,44 @@ public class Orb : MonoBehaviour
     {
         targetLocalPos = pos;
     }
+
     public void ResetTargetLocalPos()
     {
         targetLocalPos = currentTile.GetComponent<RectTransform>().localPosition;
     }
 
+    /// <summary>
+    /// Sets the primed state by enabling/disabling the outline.
+    /// </summary>
+    public void SetPrimed(bool primed, float scaleMultiplier = 1f)
+    {
+        if (isPrimed == primed) return;
+        isPrimed = primed;
+
+        if (outline) outline.enabled = primed;
+
+        if (primed)
+        {
+            DoPunchScale();
+        }
+    }
+
+    /// <summary>
+    /// Called when primed state is refreshed (timer reset due to match change).
+    /// </summary>
+    public void RefreshPrimed()
+    {
+        if (isPrimed)
+        {
+            DoPunchScale();
+        }
+    }
+
+    private void DoPunchScale()
+    {
+        // Kill any existing punch to avoid stacking
+        punchTween?.Kill();
+        rect.localScale = Vector3.one;
+        punchTween = rect.DOPunchScale(Vector3.one * punchScale, punchDuration, 1, 0.5f);
+    }
 }

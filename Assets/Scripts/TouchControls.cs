@@ -89,7 +89,10 @@ public class TouchControls : MonoBehaviour
                 currentOrb.GetComponent<CanvasGroup>().alpha = 0.5f;
                 phantomOrb.Initialize(currentOrb.rect.localPosition, Board.Instance.tileRadius, currentOrb.orbType, null);
                 phantomOrb.gameObject.SetActive(true);
-                
+
+                // Track held orb's tile and start drag session
+                Board.Instance.heldOrbTile = Board.Instance.currentTile;
+                Board.Instance.StartDragSession();
             }
         }
 
@@ -102,13 +105,16 @@ public class TouchControls : MonoBehaviour
                 if (!Board.Instance.currentTile)
                 {
                     currentOrb.ResetTargetLocalPos();
+                    Board.Instance.heldOrbTile = null;
                     currentOrb = null;
+                    // Still finalize any matches that occurred during drag
+                    Board.Instance.StartCoroutine(Board.Instance.FinalizeMatches());
                     return;
                 }
                 currentOrb.SetTargetLocalPos(Board.Instance.currentTile.rect.localPosition);
-                // set currentorb targetloc
                 currentOrb = null;
-                Board.Instance.StartCoroutine(Board.Instance.ResolveBoard());
+                // Finalize matches (includes the now-dropped orb)
+                Board.Instance.StartCoroutine(Board.Instance.FinalizeMatches());
             }
         }
         if(currentOrb)
@@ -131,13 +137,14 @@ public class TouchControls : MonoBehaviour
             if (!Board.Instance.currentTile)
             {
                 currentOrb.ResetTargetLocalPos();
+                Board.Instance.heldOrbTile = null;
                 currentOrb = null;
+                Board.Instance.StartCoroutine(Board.Instance.FinalizeMatches());
                 return;
             }
             currentOrb.SetTargetLocalPos(Board.Instance.currentTile.rect.localPosition);
-            // set currentorb targetloc
             currentOrb = null;
-            Board.Instance.StartCoroutine(Board.Instance.ResolveBoard());
+            Board.Instance.StartCoroutine(Board.Instance.FinalizeMatches());
         }
     }
 }

@@ -26,7 +26,8 @@ public class AudioManager : MonoBehaviour
     public void PlayMatch()
     {
         clipSource.PlayOneShot(matchAudio);
-        clipSource.pitch *= 1.1f;
+        clipSource.pitch *= 1.02f;
+        clipSource.pitch = Mathf.Clamp(clipSource.pitch, 1f, 2f);
     }
 
     public void ResetPitch()
