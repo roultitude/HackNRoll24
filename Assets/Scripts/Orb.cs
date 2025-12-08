@@ -106,4 +106,22 @@ public class Orb : MonoBehaviour
         rect.localScale = Vector3.one;
         punchTween = rect.DOPunchScale(Vector3.one * punchScale, punchDuration, 1, 0.5f);
     }
+
+    /// <summary>
+    /// Plays spawn animation when orb appears in place (no skyfall).
+    /// </summary>
+    public void PlaySpawnAnimation()
+    {
+        // Scale from 0 to 1 with overshoot
+        rect.localScale = Vector3.zero;
+        rect.DOScale(Vector3.one, 0.25f).SetEase(Ease.OutBack);
+
+        // Fade in
+        CanvasGroup cg = GetComponent<CanvasGroup>();
+        if (cg != null)
+        {
+            cg.alpha = 0f;
+            cg.DOFade(1f, 0.2f);
+        }
+    }
 }

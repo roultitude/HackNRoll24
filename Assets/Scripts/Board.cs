@@ -98,7 +98,20 @@ public class Board : MonoBehaviour
     [Header("Primed Match Settings")]
     public float primeTime = 0.4f; // Time before match clears (configurable)
     public float primedScaleMultiplier = 1.2f; // How much orbs scale up when primed
-    public bool cascadesUsePrimeTime = false; // Do skyfall matches also wait?
+    public bool cascadesUsePrimeTime = false; // Do cascade matches also wait?
+
+    // Pending orb system (replaces skyfall)
+    [Header("Pending Orb Settings")]
+    public float pendingOrbDelay = 0.5f; // Time before pending orb becomes real
+    [SerializeField] private GameObject pendingOrbVisualPrefab; // Optional visual placeholder
+    private Dictionary<Tile, float> pendingOrbs = new Dictionary<Tile, float>();
+    private Dictionary<Tile, GameObject> pendingVisuals = new Dictionary<Tile, GameObject>();
+
+    // Clear animation settings
+    [Header("Clear Animation Settings")]
+    public float clearAnimationDuration = 0.25f;
+    public AnimationCurve clearScaleCurve = AnimationCurve.EaseInOut(0f, 1f, 1f, 0f);
+    public AnimationCurve clearAlphaCurve = AnimationCurve.EaseInOut(0f, 1f, 1f, 0f);
 
     private void Awake()
     {
@@ -126,6 +139,49 @@ public class Board : MonoBehaviour
         if (primedMatches.Count > 0 && !isProcessingQueue)
         {
             UpdatePrimedMatches();
+        }
+
+        // Update pending orbs (tick timers and spawn when ready)
+        UpdatePendingOrbs();
+    }
+
+    /// <summary>
+    /// Updates pending orb timers and spawns real orbs when delay expires.
+    /// </summary>
+    private void UpdatePendingOrbs()
+    {
+        if (pendingOrbs.Count == 0) return;
+
+        List<Tile> tilesToSpawn = new List<Tile>();
+        List<Tile> keys = new List<Tile>(pendingOrbs.Keys);
+
+        foreach (Tile tile in keys)
+        {
+            pendingOrbs[tile] -= Time.deltaTime;
+            if (pendingOrbs[tile] <= 0)
+            {
+                tilesToSpawn.Add(tile);
+            }
+        }
+
+        // Spawn real orbs for tiles whose delay has expired
+        foreach (Tile tile in tilesToSpawn)
+        {
+            pendingOrbs.Remove(tile);
+            SpawnOrbAtTile(tile);
+        }
+
+        // Check for cascades if any orbs were spawned
+        if (tilesToSpawn.Count > 0)
+        {
+            if (cascadesUsePrimeTime)
+            {
+                UpdatePrimedMatches();
+            }
+            else
+            {
+                CheckAndQueueMatches();
+            }
         }
     }
 
@@ -157,10 +213,55 @@ public class Board : MonoBehaviour
         {
             for (int j = 0; j < boardWidth; j++)
             {
+                OrbType type = GetNonMatchingOrbType(i, j);
                 tiles[i, j].currentOrb = Instantiate(orbPrefab, rect);
-                tiles[i, j].currentOrb.Initialize(BoardCoordToLocalPos(i, j), tileRadius - 2, (OrbType)Random.Range(0, 6), tiles[i, j]);
+                tiles[i, j].currentOrb.Initialize(BoardCoordToLocalPos(i, j), tileRadius - 2, type, tiles[i, j]);
             }
         }
+    }
+
+    /// <summary>
+    /// Returns an orb type that won't create a match at the given position.
+    /// Checks left and bottom neighbors since we spawn left-to-right, bottom-to-top.
+    /// </summary>
+    private OrbType GetNonMatchingOrbType(int row, int col)
+    {
+        List<OrbType> forbidden = new List<OrbType>();
+
+        // Check horizontal: if two tiles to the left have the same type, forbid it
+        if (col >= 2)
+        {
+            Orb left1 = tiles[row, col - 1].currentOrb;
+            Orb left2 = tiles[row, col - 2].currentOrb;
+            if (left1 != null && left2 != null && left1.orbType == left2.orbType)
+            {
+                forbidden.Add(left1.orbType);
+            }
+        }
+
+        // Check vertical: if two tiles below have the same type, forbid it
+        if (row >= 2)
+        {
+            Orb bot1 = tiles[row - 1, col].currentOrb;
+            Orb bot2 = tiles[row - 2, col].currentOrb;
+            if (bot1 != null && bot2 != null && bot1.orbType == bot2.orbType)
+            {
+                forbidden.Add(bot1.orbType);
+            }
+        }
+
+        // Pick a random type that's not forbidden
+        List<OrbType> allowed = new List<OrbType>();
+        for (int i = 0; i < 6; i++)
+        {
+            OrbType t = (OrbType)i;
+            if (!forbidden.Contains(t))
+            {
+                allowed.Add(t);
+            }
+        }
+
+        return allowed[Random.Range(0, allowed.Count)];
     }
 
     public void SetCurrentTile(Tile tile)
@@ -185,6 +286,37 @@ public class Board : MonoBehaviour
         {
             GameManager.Instance.StartRound();
         }
+
+        // Handle pending orbs during swap:
+        // If swapping into a pending tile, transfer the pending state to the tile we're leaving
+        bool fromHasPending = pendingOrbs.ContainsKey(from);
+        bool toHasPending = pendingOrbs.ContainsKey(to);
+
+        if (toHasPending && from.currentOrb != null && to.currentOrb == null)
+        {
+            // Swapping an orb INTO a pending tile - transfer pending to 'from'
+            float remainingTime = pendingOrbs[to];
+            CancelPendingOrb(to);
+            pendingOrbs[from] = remainingTime;
+            SpawnPendingVisual(from);
+        }
+        else if (fromHasPending && to.currentOrb != null && from.currentOrb == null)
+        {
+            // Swapping an orb INTO 'from' which is pending - transfer pending to 'to'
+            float remainingTime = pendingOrbs[from];
+            CancelPendingOrb(from);
+            pendingOrbs[to] = remainingTime;
+            SpawnPendingVisual(to);
+        }
+        else
+        {
+            // Normal case: cancel pending on any tile receiving an orb
+            if (from.currentOrb != null)
+                CancelPendingOrb(to);
+            if (to.currentOrb != null)
+                CancelPendingOrb(from);
+        }
+
         Orb fromOrb = from.currentOrb;
         from.currentOrb = to.currentOrb;
         to.currentOrb = fromOrb;
@@ -198,6 +330,20 @@ public class Board : MonoBehaviour
             to.currentOrb.SetTargetLocalPos(to.rect.localPosition);
             to.currentOrb.currentTile = to;
         }
+
+        // Safety check: ensure no tile is left empty without a pending orb
+        // This catches race conditions where we swap with a just-spawned orb
+        if (from.currentOrb == null && !pendingOrbs.ContainsKey(from) && from != heldOrbTile)
+        {
+            pendingOrbs[from] = pendingOrbDelay;
+            SpawnPendingVisual(from);
+        }
+        if (to.currentOrb == null && !pendingOrbs.ContainsKey(to) && to != heldOrbTile)
+        {
+            pendingOrbs[to] = pendingOrbDelay;
+            SpawnPendingVisual(to);
+        }
+
         if (playAudio && Time.time - lastSwapSoundTime >= SWAP_SOUND_COOLDOWN)
         {
             AudioManager.Instance.clipSource.PlayOneShot(swapSound);
@@ -208,6 +354,22 @@ public class Board : MonoBehaviour
         if (checkMatches)
         {
             UpdatePrimedMatches();
+        }
+    }
+
+    /// <summary>
+    /// Cancels a pending orb on a tile (if any) and cleans up its visual.
+    /// </summary>
+    private void CancelPendingOrb(Tile tile)
+    {
+        if (pendingOrbs.ContainsKey(tile))
+        {
+            pendingOrbs.Remove(tile);
+        }
+        if (pendingVisuals.TryGetValue(tile, out GameObject visual))
+        {
+            Destroy(visual);
+            pendingVisuals.Remove(tile);
         }
     }
 
@@ -620,15 +782,23 @@ public class Board : MonoBehaviour
             tile.currentOrb = null;
         }
 
-        // Fade animation on captured orbs
-        for (int i = 10; i > 1; i--)
+        // Animate clear using animation curves
+        float elapsed = 0f;
+        while (elapsed < clearAnimationDuration)
         {
+            float t = elapsed / clearAnimationDuration;
+            float scale = clearScaleCurve.Evaluate(t);
+            float alpha = clearAlphaCurve.Evaluate(t);
+
             foreach (Orb orb in orbsToDestroy.Keys)
             {
                 if (!orb) continue;
-                orb.GetComponent<CanvasGroup>().alpha = (float)i / 10f;
+                orb.rect.localScale = Vector3.one * scale;
+                orb.GetComponent<CanvasGroup>().alpha = alpha;
             }
-            yield return new WaitForSeconds(0.03f); // Faster fade for simultaneous
+
+            elapsed += Time.deltaTime;
+            yield return null;
         }
 
         // Destroy orbs and spawn combo text
@@ -656,58 +826,17 @@ public class Board : MonoBehaviour
 
         AudioManager.Instance.PlayMatch();
 
-        // Apply gravity and fill for this clear
-        ApplyGravitySimultaneous();
-        FillPieces();
-
-        // Small delay for orbs to settle visually
-        yield return new WaitForSeconds(0.15f);
-
-        // Check for cascade matches
-        if (cascadesUsePrimeTime)
+        // Mark cleared tiles as pending orbs (replaces gravity/skyfall)
+        foreach (Tile tile in tilesToClear)
         {
-            // Cascades also use the primed system (will have delay)
-            UpdatePrimedMatches();
-        }
-        else
-        {
-            // Cascades clear immediately (old behavior)
-            CheckAndQueueMatches();
-        }
-    }
-
-    /// <summary>
-    /// Applies gravity but respects the held orb's column.
-    /// </summary>
-    private void ApplyGravitySimultaneous()
-    {
-        for (int j = 0; j < boardWidth; j++)
-        {
-            for (int i = 0; i < boardHeight; i++)
+            if (tile == heldOrbTile) continue;
+            if (!pendingOrbs.ContainsKey(tile))
             {
-                Tile tile = tiles[i, j];
-                if (!tile.currentOrb && tile != heldOrbTile)
-                {
-                    for (int check = i; check < boardHeight; check++)
-                    {
-                        Tile checkTile = tiles[check, j];
-                        // Don't move the held orb
-                        if (checkTile == heldOrbTile) continue;
-
-                        if (checkTile.currentOrb)
-                        {
-                            // Move orb down
-                            Orb orbToMove = checkTile.currentOrb;
-                            checkTile.currentOrb = null;
-                            tile.currentOrb = orbToMove;
-                            orbToMove.currentTile = tile;
-                            orbToMove.SetTargetLocalPos(tile.rect.localPosition);
-                            break;
-                        }
-                    }
-                }
+                pendingOrbs[tile] = pendingOrbDelay;
+                SpawnPendingVisual(tile);
             }
         }
+        // Cascade check happens in UpdatePendingOrbs when orbs spawn
     }
 
     /// <summary>
@@ -720,14 +849,15 @@ public class Board : MonoBehaviour
         // Do one final primed match check (now including the dropped orb)
         UpdatePrimedMatches();
 
-        // Wait for all primed matches to expire and clear
-        while (primedMatches.Count > 0 || isProcessingQueue || tilesBeingCleared.Count > 0)
+        // Wait for all primed matches, pending orbs, and clears to resolve
+        while (primedMatches.Count > 0 || isProcessingQueue || tilesBeingCleared.Count > 0 || pendingOrbs.Count > 0)
         {
             // Keep updating primed matches to tick their timers
             if (primedMatches.Count > 0 && !isProcessingQueue)
             {
                 UpdatePrimedMatches();
             }
+            // Pending orbs are updated in Update() automatically
             yield return null;
         }
 
@@ -763,106 +893,130 @@ public class Board : MonoBehaviour
         AudioManager.Instance.ResetPitch();
         TouchControls.Instance.isControlsActive = false;
         pointMult = 1;
-        HashSet<HashSet<Tile>> pendingMatches = new HashSet<HashSet<Tile>>();
+
+        // Find all initial matches
+        HashSet<Tile> allMatches = new HashSet<Tile>();
         for (int i = 0; i < boardHeight; i++)
         {
             for (int j = 0; j < boardWidth; j++)
             {
                 HashSet<Tile> matches = CheckMatches(tiles[i, j], true);
-                if(matches.Count > 0)
-                {
-                    pendingMatches.Add(matches);
-                }
-                
+                allMatches.UnionWith(matches);
             }
         }
-        while (pendingMatches.Count > 0)
+
+        while (allMatches.Count > 0)
         {
-            HashSet<HashSet<Tile>> cache = new HashSet<HashSet<Tile>>(pendingMatches);
-            foreach (HashSet<Tile> match in cache)
+            yield return ClearTiles(allMatches);
+
+            // Mark cleared tiles as pending orbs (replaces gravity/skyfall)
+            foreach (Tile tile in allMatches)
             {
-                pendingMatches.Remove(match);
-                yield return ClearTiles(match);
+                if (!pendingOrbs.ContainsKey(tile))
+                {
+                    pendingOrbs[tile] = pendingOrbDelay;
+                    SpawnPendingVisual(tile);
+                }
             }
-            ApplyGravity();
-            FillPieces();
-            yield return new WaitForSeconds(0.5f);
+
+            // Wait for pending orbs to spawn
+            while (pendingOrbs.Count > 0)
+            {
+                yield return null;
+            }
+
+            yield return new WaitForSeconds(0.2f);
+
+            // Check for new matches
+            allMatches.Clear();
             for (int i = 0; i < boardHeight; i++)
             {
                 for (int j = 0; j < boardWidth; j++)
                 {
                     HashSet<Tile> matches = CheckMatches(tiles[i, j], true);
-                    if (matches.Count > 0)
-                    {
-                        pendingMatches.Add(matches);
-                    }
+                    allMatches.UnionWith(matches);
                 }
             }
-
         }
+
         TouchControls.Instance.isControlsActive = true;
         GameManager.Instance.EndRound();
         yield return null;
     }
-    
-
-    private void ApplyGravity()
+    /// <summary>
+    /// Spawns a visual placeholder at a tile to indicate a pending orb.
+    /// </summary>
+    private void SpawnPendingVisual(Tile tile)
     {
-        for (int j = 0; j < boardWidth; j++)
+        if (pendingOrbVisualPrefab == null) return;
+
+        GameObject visual = Instantiate(pendingOrbVisualPrefab, rect);
+        RectTransform visualRect = visual.GetComponent<RectTransform>();
+        if (visualRect != null)
         {
-            for (int i = 0; i < boardHeight; i++)
-            {
-                if (!tiles[i, j].currentOrb)
-                {
-                    for(int check = i; check < boardHeight; check++)
-                    {
-                        if (tiles[check, j].currentOrb)
-                        {
-                            Swap(tiles[i, j], tiles[check, j]);
-                            break;
-                        }
-                    }
-                }
-            }
+            visualRect.localPosition = tile.rect.localPosition;
+            visualRect.sizeDelta = new Vector2((tileRadius - 2) * 2, (tileRadius - 2) * 2);
         }
+        pendingVisuals[tile] = visual;
     }
 
-    private void FillPieces()
+    /// <summary>
+    /// Spawns a real orb at the specified tile (in place, no falling).
+    /// </summary>
+    private void SpawnOrbAtTile(Tile tile)
     {
-        for (int j = 0; j < boardWidth; j++)
+        // Clean up pending visual if exists
+        if (pendingVisuals.TryGetValue(tile, out GameObject visual))
         {
-            for (int i = 0; i < boardHeight; i++)
-            {
-                // Don't fill the held orb's tile - it has the orb being dragged
-                if (tiles[i, j] == heldOrbTile) continue;
-
-                if (!tiles[i, j].currentOrb)
-                {
-                    tiles[i, j].currentOrb = Instantiate(orbPrefab, rect);
-                    tiles[i, j].currentOrb.Initialize(
-                        new Vector2(BoardCoordToLocalPos(i, j).x , BoardCoordToLocalPos(i, j).y + boardHeight * tileRadius * 2),
-                        tileRadius - 2, (OrbType)Random.Range(0, 6), tiles[i, j]);
-                }
-            }
+            Destroy(visual);
+            pendingVisuals.Remove(tile);
         }
+
+        // Don't spawn if tile already has an orb
+        if (tile.currentOrb != null) return;
+
+        // Don't spawn on the held orb's tile
+        if (tile == heldOrbTile) return;
+
+        // Spawn orb directly at tile position (no falling)
+        tile.currentOrb = Instantiate(orbPrefab, rect);
+        tile.currentOrb.Initialize(
+            tile.rect.localPosition,  // Spawn AT tile position, not above
+            tileRadius - 2,
+            (OrbType)Random.Range(0, 6),
+            tile
+        );
+
+        // Play spawn animation
+        tile.currentOrb.PlaySpawnAnimation();
     }
 
-    IEnumerator ClearTiles(HashSet<Tile> tiles)
+    IEnumerator ClearTiles(HashSet<Tile> tilesToClear)
     {
         pointMult *= 1.05f;
-        for(int i = 10; i > 1; i--)
+
+        // Animate clear using animation curves
+        float elapsed = 0f;
+        while (elapsed < clearAnimationDuration)
         {
-            foreach(Tile tile in tiles)
+            float t = elapsed / clearAnimationDuration;
+            float scale = clearScaleCurve.Evaluate(t);
+            float alpha = clearAlphaCurve.Evaluate(t);
+
+            foreach (Tile tile in tilesToClear)
             {
-                if (!tile.currentOrb) { yield break; }
-                tile.currentOrb.GetComponent<CanvasGroup>().alpha = (float) i / 10f;
+                if (!tile.currentOrb) continue;
+                tile.currentOrb.rect.localScale = Vector3.one * scale;
+                tile.currentOrb.GetComponent<CanvasGroup>().alpha = alpha;
             }
-            
-            yield return new WaitForSeconds(0.05f);
+
+            elapsed += Time.deltaTime;
+            yield return null;
         }
 
-        foreach (Tile tile in tiles)
+        foreach (Tile tile in tilesToClear)
         {
+            if (!tile.currentOrb) continue;
             GameManager.Instance.AddPoints(pointMult);
             TextMeshProUGUI text = Instantiate(comboTextPrefab, tile.rect.position, Quaternion.identity, dummyRect);
             text.text = pointMult.ToString("0.0") + "x";
